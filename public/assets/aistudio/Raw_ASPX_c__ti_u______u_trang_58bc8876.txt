@@ -1,4 +1,6 @@
-Chương trình đào tạo:
+Chương trình đào tạo
+
+ Chương trình đào tạo:
 
 Mã chương trìnhTên chương trình đào tạoSố học kỳTổng số tín chỉ yêu cầuSố tín chỉ bắt buộcSố tín chỉ tự chọnMã ngànhTên ngành
 

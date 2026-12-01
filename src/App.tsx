@@ -63,7 +63,7 @@ export default function App() {
         {activeApp === 'library' && <LibraryView />}
         {activeApp === 'notes' && <NotesView />}
         {activeApp === 'calculator' && <CalculatorView />}
-        {activeApp === 'import' && <ImportCenterView />}
+        {activeApp === 'import' && <ImportCenterView onNavigatePlanner={() => setActiveApp('planner')} />}
         {activeApp === 'settings' && <SettingsView />}
       </main>
 

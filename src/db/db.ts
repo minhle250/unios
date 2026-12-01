@@ -15,8 +15,34 @@ import type {
   ImportBatch,
   TuitionRecord,
   ConductResult,
+  ImportStatus,
   AppSettings,
 } from '../types/unios';
+import type {
+  TrainingProgram,
+  CurriculumCourse,
+} from '../features/import/curriculum/curriculumTextParser';
+import type {
+  ResolvedAcademicTerm,
+  OfficialClassSchedule,
+  OfficialFinalExam,
+} from '../features/import/schedule-exams/scheduleExamTextParser';
+
+export interface OfficialProgrammeRecord extends TrainingProgram {
+  status?: ImportStatus;
+}
+
+export interface OfficialCurriculumCourseRecord extends CurriculumCourse {
+  status?: ImportStatus;
+  learnedGrade?: number | null;
+  transferredGrade?: number | null;
+}
+
+export interface OfficialAcademicTermRecord extends ResolvedAcademicTerm {
+  importedAt: string;
+  teachingWeekOptions?: number[];
+  defaultTeachingWeek?: number | null;
+}
 
 export class UniOSDB extends Dexie {
   courses!: Table<Course, string>;
@@ -30,6 +56,13 @@ export class UniOSDB extends Dexie {
   tuitionRecords!: Table<TuitionRecord, string>;
   conductResults!: Table<ConductResult, string>;
   settings!: Table<AppSettings & { id: string }, string>;
+
+  // Version 2: Official ASPX imported tables
+  programmes!: Table<OfficialProgrammeRecord, string>;
+  curriculumCourses!: Table<OfficialCurriculumCourseRecord, string>;
+  academicTerms!: Table<OfficialAcademicTermRecord, string>;
+  officialSchedules!: Table<OfficialClassSchedule, string>;
+  officialExams!: Table<OfficialFinalExam, string>;
 
   constructor() {
     super('UniOSDatabase');
@@ -45,6 +78,25 @@ export class UniOSDB extends Dexie {
       tuitionRecords: 'id, term, status',
       conductResults: 'id, term',
       settings: 'id',
+    });
+
+    this.version(2).stores({
+      courses: 'id, code, riskStatus',
+      scheduleEvents: 'id, courseId, dayOfWeek',
+      exams: 'id, courseId, date',
+      tasks: 'id, courseId, completed, dueDate',
+      reminders: 'id, completed, dueDate',
+      resources: 'id, courseId, type, isFavorite',
+      notes: 'id, courseId, updatedAt',
+      importBatches: 'id, type, status',
+      tuitionRecords: 'id, term, status',
+      conductResults: 'id, term',
+      settings: 'id',
+      programmes: 'programCode, programName, majorCode',
+      curriculumCourses: 'id, programCode, courseCode, semester, sequence',
+      academicTerms: 'id, academicYear, semester, programmeCode',
+      officialSchedules: 'id, termId, courseCode, classSectionCode, sequence',
+      officialExams: 'id, termId, courseCode, classSectionCode, examDate, sequence',
     });
   }
 }

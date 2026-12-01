@@ -1,0 +1,37 @@
+TASK: Replace every Curriculum parser variant with one canonical parser v1.2.0.
+
+ATTACHED:
+- curriculumTextParser.CANONICAL.v1.2.ts.txt
+- curriculumTextParser.CANONICAL.v1.2.test.ts.txt
+- pfiev-k2026-curriculum.RAW-ASPX-WITH-TITLE.txt
+
+CREATE/REPLACE EXACTLY:
+- src/features/import/curriculum/curriculumTextParser.ts
+- src/features/import/curriculum/curriculumTextParser.test.ts
+- src/features/import/curriculum/fixtures/pfiev-k2026-curriculum.RAW-ASPX-WITH-TITLE.txt
+
+DELETE OR ARCHIVE ALL OTHER CURRICULUM PARSER/FIXTURE VARIANTS. There must be exactly one production curriculumTextParser.ts and one authoritative raw fixture.
+
+The raw fixture includes both:
+“Chương trình đào tạo”
+and
+“Chương trình đào tạo:”
+The parser must accept them without UI pre-cleaning.
+
+Do not change parser code. Do not copy logic into ImportCenterView. Load Sample must load the attached raw fixture byte-for-byte.
+
+Required result:
+- no errors
+- programme 1233021 / PFIEV_K2026 / cohortYear 2026
+- 16 courses
+- 43 visible credits
+- HK1 21, HK2 22
+- sequence 3 courseCode exactly 1223640
+- relations remain UNCLASSIFIED
+
+After replacement run:
+npx tsc --noEmit
+npx vitest run
+npm run build
+
+Also search the repo for imports of old curriculum fixtures/parser variants and update them to the canonical paths. Return exact deleted/changed paths and test output. Do not modify Schedule parser or Dynamic Island.

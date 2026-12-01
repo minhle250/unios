@@ -1,0 +1,11 @@
+import { describe, expect, it } from "vitest";
+import rawText from "./fixtures/pfiev-k2026-curriculum.RAW-ASPX.txt?raw";
+import { parseCurriculumTable } from "./curriculumTextParser";
+
+describe("Curriculum parser v1.1 raw contract", () => {
+  const result = parseCurriculumTable(rawText);
+  it("parses programme", () => expect(result.program).toMatchObject({ programCode:"1233021", programName:"PFIEV_K2026", cohortYear:2026, totalSemesters:10, requiredCredits:155 }));
+  it("parses 16 courses and 43 credits", () => { expect(result.courses).toHaveLength(16); expect(result.summary.visibleCredits).toBe(43); });
+  it("groups credits", () => { expect(result.summary.creditsBySemester[1]).toBe(21); expect(result.summary.creditsBySemester[2]).toBe(22); });
+  it("keeps relations unclassified", () => expect(result.warnings).toContain("UNCLASSIFIED_RELATIONS_REQUIRE_HTML_TABLE"));
+});

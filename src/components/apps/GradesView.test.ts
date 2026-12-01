@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCurriculumTable } from "../../features/import/curriculum/curriculumTextParser";
-import rawText from "../../features/import/curriculum/fixtures/pfiev-k2026-curriculum.txt?raw";
+import rawText from "../../features/import/curriculum/fixtures/pfiev-k2026-curriculum.RAW-ASPX-WITH-TITLE.txt?raw";
 
 describe("Grades Semester Scoping Contract Tests", () => {
   const result = parseCurriculumTable(rawText);

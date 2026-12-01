@@ -153,4 +153,6 @@ export interface AppSettings {
   reducedMotion: boolean;
   reducedTransparency: boolean;
   autoSave: boolean;
+  selectedProgramCode?: string;
+  selectedTermId?: string;
 }

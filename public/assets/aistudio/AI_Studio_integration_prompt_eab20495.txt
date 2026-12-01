@@ -1,0 +1,63 @@
+TASK: Integrate two attached independent authoritative parsers into UniOS without changing parser ownership.
+
+AUTHORITATIVE PARSER FILES
+- curriculumTextParser.v1.1.ts.txt → create src/features/import/curriculum/curriculumTextParser.ts
+- scheduleExamTextParser.v1.3.ts.txt → create src/features/import/schedule-exams/scheduleExamTextParser.ts
+
+Only remove the final .txt suffix. Do not rewrite, repair, extend, simplify or duplicate parser logic.
+
+RAW FIXTURES
+Use untouched raw ASPX clipboard fixtures. Never beautify, shorten, pre-clean or manually complete them.
+
+OWNERSHIP BOUNDARY
+Raw ASPX → independent parser → ParseResult → adapter/diff → Confirm → Dexie → selectors → UI.
+No regex, row splitting, year inference, credit extraction, exam parsing or fallback official data is allowed outside parser files.
+
+CURRICULUM CONTRACT
+- programme 1233021 / PFIEV_K2026 / cohortYear 2026
+- 16 visible courses
+- 43 visible credits
+- HK1 21 credits, HK2 22 credits
+- relations from clipboard remain UNCLASSIFIED
+
+SCHEDULE/EXAM CONTRACT
+- 13 historical options detected
+- actual eligible/persisted term: 2026-2027:S1 only
+- 10 schedule rows / 21 credits
+- 10 exam rows / 7 dated / 3 undated
+- teachingWeekOptions are generated from the smallest imported teaching week, then +1 until the largest week
+- current sample: options 4 through 20, default 4
+- group schedule by selected week, Monday through Sunday
+- only classes active in the selected week appear
+- exam options come only from parsed dated exams, ascending date, then morning-to-evening
+
+UI RULES
+Planner Week mode:
+- week selector uses ParseResult.teachingWeekOptions
+- defaults to ParseResult.defaultTeachingWeek
+- seven columns Monday to Sunday
+- use groupSchedulesByWeekday()
+- show official periods and rooms; do not invent clock times
+
+Exams:
+- use groupScheduledExamsByDate()
+- date options only for dated exams
+- undated exams in collapsed “Chưa công bố”
+
+STUDIO RESPONSIBILITY
+Studio may modify adapters, repositories, Dexie, selectors and UI only. It must not create another parser or parse raw text in React components.
+
+TEST GATE
+Run:
+- npx tsc --noEmit
+- npx vitest run
+- npm run build
+Stop and report if any parser contract fails. Do not make tests pass with hard-coded demo data.
+
+DELIVERABLE
+- exact changed paths
+- confirmation parser files match attachments
+- test/build output
+- manual verification steps
+- remaining risks
+Do not redesign UI or modify Dynamic Island.

@@ -1,0 +1,278 @@
+/**
+ * UniOS Official ASPX Curriculum Text Parser
+ * Version 1.1.0
+ *
+ * Input must be untouched clipboard text copied from the official ASPX table.
+ * This module is independent from UI, Dexie, React and AI-generated adapters.
+ */
+export const CURRICULUM_PARSER_VERSION = "1.1.0";
+
+export type ImportStatus = "OFFICIAL" | "VERIFIED" | "MANUAL" | "STALE" | "CONFLICT";
+export type RelationType = "PRIOR_COURSE" | "COREQUISITE" | "PREREQUISITE" | "UNCLASSIFIED";
+
+export interface TrainingProgram {
+  id: string;
+  programCode: string;
+  programName: string;
+  cohortYear: number | null;
+  totalSemesters: number;
+  requiredCredits: number;
+  compulsoryCredits: number;
+  electiveCredits: number;
+  majorCode: string;
+  majorName: string | null;
+  source: "OFFICIAL_ASPX";
+  status: ImportStatus;
+  importedAt: string;
+}
+
+export interface CourseRelation {
+  courseCode: string;
+  courseName: string;
+  type: RelationType;
+}
+
+export interface CurriculumCourse {
+  id: string;
+  programCode: string;
+  sequence: number;
+  semester: number;
+  symbol: string | null;
+  courseCode: string;
+  courseName: string;
+  credits: number;
+  isElective: boolean | null;
+  canRegister: boolean | null;
+  learnedGrade: number | null;
+  transferredGrade: number | null;
+  priorCourses: CourseRelation[];
+  corequisites: CourseRelation[];
+  prerequisites: CourseRelation[];
+  unclassifiedRelations: CourseRelation[];
+  note: string | null;
+  source: "OFFICIAL_ASPX";
+  status: ImportStatus;
+  importedAt: string;
+}
+
+export interface CurriculumParseSummary {
+  visibleCourseCount: number;
+  visibleCredits: number;
+  creditsBySemester: Record<number, number>;
+  isComplete: boolean;
+}
+
+export interface CurriculumParseResult {
+  parserVersion: string;
+  program: TrainingProgram | null;
+  courses: CurriculumCourse[];
+  summary: CurriculumParseSummary;
+  warnings: string[];
+  errors: string[];
+}
+
+const COURSE_CODE_RE = /^\d{7}$/;
+const RELATION_RE = /^(\d{7})\s*[-–—]\s*(.+)$/;
+const INTEGER_RE = /^\d+$/;
+
+const clean = (value: string): string =>
+  value.replace(/\u00a0/g, " ").replace(/[\t ]+/g, " ").trim();
+
+const toLines = (raw: string): string[] =>
+  raw.replace(/\r\n?/g, "\n").split("\n").map(clean).filter(Boolean);
+
+const isInteger = (value?: string): boolean => Boolean(value && INTEGER_RE.test(value));
+const isCourseCode = (value?: string): boolean => Boolean(value && COURSE_CODE_RE.test(value));
+
+const isCourseRowStart = (lines: string[], index: number): boolean =>
+  isInteger(lines[index]) &&
+  isInteger(lines[index + 1]) &&
+  Number(lines[index + 1]) >= 1 &&
+  Number(lines[index + 1]) <= 20 &&
+  isCourseCode(lines[index + 2]);
+
+export function extractProgrammeCohortYear(programName: string): number | null {
+  const match = programName.match(/K(20\d{2})/i) ?? programName.match(/(?:^|[_-])(20\d{2})(?:$|[_-])/);
+  return match ? Number(match[1]) : null;
+}
+
+function parseRelation(value: string): CourseRelation | null {
+  const match = clean(value).match(RELATION_RE);
+  return match
+    ? { courseCode: match[1], courseName: match[2].trim(), type: "UNCLASSIFIED" }
+    : null;
+}
+
+function parseProgram(lines: string[], importedAt: string, warnings: string[]): TrainingProgram | null {
+  for (let index = 0; index <= lines.length - 7; index += 1) {
+    const [programCode, programName, totalSemesters, requiredCredits, compulsoryCredits, electiveCredits, majorCode] =
+      lines.slice(index, index + 7);
+
+    const valid =
+      isCourseCode(programCode) &&
+      /[A-Za-z_]/.test(programName ?? "") &&
+      isInteger(totalSemesters) &&
+      isInteger(requiredCredits) &&
+      isInteger(compulsoryCredits) &&
+      isInteger(electiveCredits) &&
+      /^[A-Za-z0-9_-]+$/.test(majorCode ?? "");
+
+    if (!valid) continue;
+
+    return {
+      id: `program:${programCode}`,
+      programCode,
+      programName,
+      cohortYear: extractProgrammeCohortYear(programName),
+      totalSemesters: Number(totalSemesters),
+      requiredCredits: Number(requiredCredits),
+      compulsoryCredits: Number(compulsoryCredits),
+      electiveCredits: Number(electiveCredits),
+      majorCode,
+      majorName: null,
+      source: "OFFICIAL_ASPX",
+      status: "OFFICIAL",
+      importedAt,
+    };
+  }
+
+  warnings.push("PROGRAMME_METADATA_NOT_FOUND");
+  return null;
+}
+
+function parseCourses(
+  lines: string[],
+  programCode: string,
+  importedAt: string,
+  warnings: string[],
+): CurriculumCourse[] {
+  const courses: CurriculumCourse[] = [];
+  let index = lines.findIndex((_, lineIndex) => isCourseRowStart(lines, lineIndex));
+
+  if (index < 0) {
+    warnings.push("COURSE_ROWS_NOT_FOUND");
+    return courses;
+  }
+
+  while (index < lines.length) {
+    if (!isCourseRowStart(lines, index)) {
+      index += 1;
+      continue;
+    }
+
+    const sequence = Number(lines[index]);
+    const semester = Number(lines[index + 1]);
+    const courseCode = lines[index + 2];
+    let cursor = index + 3;
+    const nameParts: string[] = [];
+
+    while (cursor < lines.length && !isInteger(lines[cursor])) {
+      nameParts.push(lines[cursor]);
+      cursor += 1;
+    }
+
+    if (!nameParts.length || !isInteger(lines[cursor])) {
+      warnings.push(`INVALID_COURSE_ROW:${sequence}`);
+      index += 1;
+      continue;
+    }
+
+    const courseName = nameParts.join(" ");
+    const credits = Number(lines[cursor]);
+    cursor += 1;
+
+    const tail: string[] = [];
+    while (cursor < lines.length && !isCourseRowStart(lines, cursor)) {
+      tail.push(lines[cursor]);
+      cursor += 1;
+    }
+
+    const relations = tail.map(parseRelation).filter((value): value is CourseRelation => value !== null);
+    const hasAllowed = tail.some((value) => clean(value).toLocaleLowerCase("vi-VN") === "được");
+    const remaining = tail.filter((value) => {
+      const lower = clean(value).toLocaleLowerCase("vi-VN");
+      return lower !== "được" && parseRelation(value) === null;
+    });
+
+    courses.push({
+      id: `${programCode}:${courseCode}`,
+      programCode,
+      sequence,
+      semester,
+      symbol: null,
+      courseCode,
+      courseName,
+      credits,
+      isElective: null,
+      canRegister: hasAllowed ? true : null,
+      learnedGrade: null,
+      transferredGrade: null,
+      priorCourses: [],
+      corequisites: [],
+      prerequisites: [],
+      unclassifiedRelations: relations,
+      note: remaining.length ? remaining.join(" ") : null,
+      source: "OFFICIAL_ASPX",
+      status: "OFFICIAL",
+      importedAt,
+    });
+
+    index = cursor;
+  }
+
+  if (courses.some((course) => course.unclassifiedRelations.length > 0)) {
+    warnings.push("UNCLASSIFIED_RELATIONS_REQUIRE_HTML_TABLE");
+  }
+
+  return courses;
+}
+
+export function parseCurriculumTable(rawText: string): CurriculumParseResult {
+  const importedAt = new Date().toISOString();
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  if (!rawText.trim()) {
+    return {
+      parserVersion: CURRICULUM_PARSER_VERSION,
+      program: null,
+      courses: [],
+      summary: { visibleCourseCount: 0, visibleCredits: 0, creditsBySemester: {}, isComplete: false },
+      warnings,
+      errors: ["EMPTY_INPUT"],
+    };
+  }
+
+  const lines = toLines(rawText);
+  const program = parseProgram(lines, importedAt, warnings);
+  const courses = parseCourses(lines, program?.programCode ?? "UNKNOWN", importedAt, warnings);
+
+  const creditsBySemester = courses.reduce<Record<number, number>>((accumulator, course) => {
+    accumulator[course.semester] = (accumulator[course.semester] ?? 0) + course.credits;
+    return accumulator;
+  }, {});
+  const visibleCredits = courses.reduce((sum, course) => sum + course.credits, 0);
+  const isComplete = Boolean(program && visibleCredits === program.requiredCredits);
+
+  if (!courses.length) errors.push("NO_COURSE_ROWS_PARSED");
+  if (program && program.compulsoryCredits + program.electiveCredits !== program.requiredCredits) {
+    warnings.push("PROGRAMME_CREDIT_TOTAL_MISMATCH");
+  }
+  if (program && !isComplete) warnings.push(`INCOMPLETE_CURRICULUM:${visibleCredits}/${program.requiredCredits}`);
+
+  const seen = new Set<string>();
+  for (const course of courses) {
+    if (seen.has(course.courseCode)) warnings.push(`DUPLICATE_COURSE_CODE:${course.courseCode}`);
+    seen.add(course.courseCode);
+    if (course.credits <= 0 || course.credits > 20) warnings.push(`ABNORMAL_CREDITS:${course.courseCode}:${course.credits}`);
+  }
+
+  return {
+    parserVersion: CURRICULUM_PARSER_VERSION,
+    program,
+    courses,
+    summary: { visibleCourseCount: courses.length, visibleCredits, creditsBySemester, isComplete },
+    warnings,
+    errors,
+  };
+}
