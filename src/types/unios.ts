@@ -45,6 +45,8 @@ export interface Course {
   forecastGrade: number;
   riskStatus: RiskStatus;
   officialLinks: { title: string; url: string }[];
+  semester?: number;
+  sequence?: number;
 }
 
 export type EventType = 'CLASS' | 'SELF-STUDY' | 'REVIEW' | 'BUFFER';

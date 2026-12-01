@@ -268,6 +268,8 @@ export const ImportCenterView: React.FC = () => {
         title: c.courseName,
         credits: c.credits,
         unitId: `sem_${c.semester}`,
+        semester: c.semester,
+        sequence: c.sequence,
         state: 'LMS-linked' as const,
         syllabus: `Imported from ASPX Official Program ${parseResult.program.programCode}`,
         verifiedResources: [],
