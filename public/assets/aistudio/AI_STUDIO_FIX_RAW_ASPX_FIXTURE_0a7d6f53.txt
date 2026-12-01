@@ -1,0 +1,65 @@
+TASK: Replace the sanitized Schedule & Exams demo fixture with the exact raw ASPX clipboard fixture.
+
+IMPORTANT CORRECTION
+The previous fixture was manually cleaned and shortened. That was incorrect because production users paste the untouched ASPX clipboard output, including:
+- all historical semester options concatenated in one line;
+- dense concatenated table headers;
+- blank lines;
+- “Tổng cộng” rows;
+- schedule and exam tables in one paste;
+- missing exam cells;
+- possible trailing characters.
+
+AUTHORITATIVE INPUT
+Use pfiev-2026-2027-s1-schedule-exams.RAW-ASPX.txt unchanged.
+Do not replace it with a cleaned sample.
+Do not pre-process it in UI code before calling parseScheduleExamTable().
+The parser itself owns normalization and filtering.
+
+FILES
+1. Replace the old demo fixture with:
+   src/features/import/scheduleExam/fixtures/pfiev-2026-2027-s1-schedule-exams.RAW-ASPX.txt
+2. Add the attached raw contract test as:
+   src/features/import/scheduleExam/scheduleExamTextParser.RAW-ASPX.contract.test.ts
+3. Keep scheduleExamTextParser v1.2 logic authoritative unless a raw-contract test exposes a real bug.
+
+LOAD SAMPLE
+The “Load Official Sample Fixture” button must load the exact RAW-ASPX fixture byte-for-byte into the textarea. It must not load a manually reconstructed string constant.
+
+EXPECTED RESULT FROM RAW INPUT
+- 13 semester options detected from the concatenated dropdown line;
+- resolved imported term: 2026-2027:S1;
+- only 2026-2027:S1 is displayable/persistable because only it has imported rows;
+- 10 schedule rows;
+- credits array: [0,5,2,2,2,2,1,3,1,3];
+- total credits: 21;
+- 10 exam rows;
+- 7 dated exams;
+- 3 undated exams;
+- 7 exam-date options;
+- French exam time “13:00:00” normalizes to “13:00”.
+
+NO MANUAL COMPLETION
+Do not inject credits, names, semester, dates or options from hard-coded demo objects after parsing.
+All imported Schedule & Exams fields must come from parseScheduleExamTable(rawText, programmeContext).
+If parsing fails, display errors; do not silently fall back to demo data.
+
+DATA FLOW
+Textarea raw text
+→ parseScheduleExamTable(rawText, programmeContext)
+→ Review parsed schedules/exams
+→ Confirm
+→ Dexie repository upsert by stable keys
+→ Planner/Exams selectors derived from persisted records.
+
+DO NOT MODIFY
+- Curriculum parser;
+- Curriculum fixture;
+- Dynamic Island;
+- unrelated modules.
+
+DELIVERABLE
+- exact changed paths;
+- raw contract test pass/fail;
+- proof that totalCredits is 21 from parser output, not demo data;
+- manual steps: Load Raw Sample → Parse → Review credits → Confirm → Reload.

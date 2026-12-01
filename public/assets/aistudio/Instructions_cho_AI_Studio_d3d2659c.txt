@@ -1,0 +1,87 @@
+TASK: Replace the fixed schedule stage with a real user-selectable calendar built from Schedule & Exams parser v1.2.
+
+SOURCE
+- scheduleExamTextParser.v1.2.ts.txt contains authoritative TypeScript. Create scheduleExamTextParser.ts by removing only .txt.
+- Do not modify Curriculum parser or Dynamic Island.
+
+ROOT PROBLEM
+The app currently keeps a fixed stage after ASPX paste and does not render schedule data as a usable calendar.
+
+IMPORT FILTER RULES
+1. Raw ASPX may concatenate every historical semester option into one line.
+2. Detect all options with a global regex, not line-by-line exact matching.
+3. Extract cohort year from programmeName, e.g. PFIEV_K2026 → 2026.
+4. Keep eligible options only for 2026-2027.
+5. Resolve the actual imported term from class-section codes:
+   YY10=HK1, YY20=HK2, YY30=Summer.
+6. Persist/display only the term that has actual parsed schedule rows.
+7. Do not create empty options for HK2 or historical years.
+8. Re-import stable keys as UPDATE/UNCHANGED, never duplicate.
+
+PLANNER UI
+Add a segmented control:
+- Week
+- Day
+
+Week mode:
+- active academic week selector based on the union of teachingWeeks from imported rows;
+- Previous/Next week buttons;
+- Monday-to-Sunday columns;
+- vertical order from morning to evening using period 1 through period 12;
+- hide class rows when activeWeek is outside their teachingWeeks;
+- show class name, period range, room, lecturer;
+- never render a fixed hard-coded timetable.
+
+Day mode:
+- date picker constrained to the active displayed week;
+- only events on the selected date;
+- sort by start period/time;
+- show empty state when no class is scheduled;
+- retain official period numbers even if the app has no clock mapping.
+
+PERIOD CLOCK
+- Do not invent start/end clock times.
+- Add an optional user-configurable PeriodClock settings table.
+- Until configured, display “Tiết 1-3”, not fabricated times.
+
+EXAMS UI
+- Build date options only from parsed exams where examDate is not null.
+- Sort date options ascending.
+- Selecting a date shows only exams on that date.
+- Sort each date from morning to evening by examTime.
+- Display class name, date, time, room, group, common-exam flag and paperCode.
+- Exams without a published date stay in a separate collapsed “Chưa công bố” group and must not create date options.
+
+CURRENT SAMPLE CONTRACT
+- only saved/imported term: HK1 · 2026-2027
+- 10 schedule rows, 21 credits
+- 10 exam rows
+- 7 dated exams producing exactly 7 date options
+- 3 undated exams in “Chưa công bố”
+- old historical dropdown options must not appear in the saved term selector
+- HK2 · 2026-2027 must not appear because there are no imported HK2 schedule rows
+
+UX FLOW
+After Paste:
+Paste → Parse → Review → Confirm → Save → Open Planner.
+Do not leave the user trapped in a permanent fixed import stage.
+Add “Open Planner” to the Import Receipt.
+
+TESTS
+Add tests for:
+- global extraction from concatenated option text;
+- filtering to cohort academic year;
+- excluding HK2 when no rows are imported;
+- week 4 excludes practical classes that start week 17;
+- week 17 includes practical classes;
+- Day view filters by date;
+- exam date options include only 7 imported dates;
+- exam events sorted morning-to-evening;
+- three undated exams remain unpublished;
+- re-import creates no duplicate term/schedule/exam options.
+
+DESIGN
+Keep existing UniOS style. Functionality first. Dense calendar surfaces must remain readable and nearly opaque. No Dynamic Island changes.
+
+DELIVERABLE
+Return changed files and exact paths, tests pass/fail, and manual verification steps. Do not refactor unrelated modules.

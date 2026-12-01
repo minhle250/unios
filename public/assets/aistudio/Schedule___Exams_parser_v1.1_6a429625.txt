@@ -1,0 +1,356 @@
+/**
+ * UniOS Official ASPX Schedule & Exams Parser
+ * Version 1.1.0
+ *
+ * Key behavior:
+ * - Ignores historical options copied from the ASPX semester dropdown.
+ * - Resolves the imported term from class-section codes and curriculum cohort year.
+ * - Re-imports by stable keys; never duplicates the same term/class/exam.
+ * - Missing exam details remain null.
+ */
+export const SCHEDULE_EXAM_PARSER_VERSION = "1.1.0";
+
+export type Semester = 1 | 2 | "SUMMER";
+export type ImportStatus = "OFFICIAL" | "VERIFIED" | "MANUAL" | "STALE" | "CONFLICT";
+
+export interface ProgrammeContext {
+  programCode: string;
+  programName: string;
+}
+
+export interface AcademicTermOption {
+  id: string;
+  label: string;
+  academicYear: string;
+  semester: Semester;
+  source: "OFFICIAL_ASPX";
+}
+
+export interface ResolvedAcademicTerm extends AcademicTermOption {
+  startYear: number;
+  endYear: number;
+  resolution: "CLASS_CODE" | "PROGRAMME_FALLBACK";
+  programmeCode: string;
+  programmeName: string;
+}
+
+export interface MeetingPattern {
+  weekday: number;
+  periods: number[];
+  room: string;
+  raw: string;
+}
+
+export interface WeekRange { start: number; end: number; }
+
+export interface OfficialClassSchedule {
+  id: string;
+  termId: string;
+  sequence: number;
+  classSectionCode: string;
+  courseCode: string;
+  className: string;
+  credits: number;
+  lecturer: string;
+  meetings: MeetingPattern[];
+  teachingWeeks: WeekRange[];
+  rawTimetable: string;
+  rawWeeks: string;
+  source: "OFFICIAL_ASPX";
+  status: ImportStatus;
+  importedAt: string;
+}
+
+export interface OfficialFinalExam {
+  id: string;
+  termId: string;
+  sequence: number;
+  classSectionCode: string;
+  courseCode: string;
+  className: string;
+  examGroup: string | null;
+  commonExam: boolean | null;
+  examDate: string | null;
+  examTime: string | null;
+  room: string | null;
+  paperCode: string | null;
+  rawExamSchedule: string | null;
+  source: "OFFICIAL_ASPX";
+  status: ImportStatus;
+  importedAt: string;
+}
+
+export interface ScheduleExamParseResult {
+  parserVersion: string;
+  availableTermOptions: AcademicTermOption[];
+  term: ResolvedAcademicTerm | null;
+  schedules: OfficialClassSchedule[];
+  exams: OfficialFinalExam[];
+  summary: {
+    scheduleCount: number;
+    totalCredits: number;
+    examRowCount: number;
+    scheduledExamCount: number;
+    unscheduledExamCount: number;
+  };
+  warnings: string[];
+  errors: string[];
+}
+
+const CLASS_CODE_RE = /^\d{7}\.\d{4}\.\d{2}\.\d{2}[A-Z]?$/;
+const TERM_OPTION_RE = /^Học kỳ\s+(1|2|Hè)\s+năm học\s+(\d{4})-(\d{4})$/i;
+const EXAM_DETAIL_RE = /Ngày:\s*(\d{2}\/\d{2}\/\d{4}),\s*Phòng:\s*([^,]+),\s*Giờ:\s*([^,]+),\s*Xuất:\s*(.+)$/i;
+
+const clean = (v: string) => v.replace(/\u00a0/g, " ").replace(/[\t ]+/g, " ").trim();
+const linesOf = (raw: string) => raw.replace(/\r\n?/g, "\n").split("\n").map(clean).filter(Boolean);
+const isInteger = (v?: string) => Boolean(v && /^\d+$/.test(v));
+const isClassCode = (v?: string) => Boolean(v && CLASS_CODE_RE.test(v));
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const locate = (lines: string[], marker: string) => lines.findIndex(x => x.toLocaleLowerCase("vi-VN") === marker.toLocaleLowerCase("vi-VN"));
+
+export function extractProgrammeCohortYear(programName: string): number | null {
+  const match = programName.match(/(?:^|[_-])K?(20\d{2})(?:$|[_-])/i) ?? programName.match(/K(20\d{2})/i);
+  return match ? Number(match[1]) : null;
+}
+
+export function parseTermOptions(rawText: string): AcademicTermOption[] {
+  const seen = new Set<string>();
+  const options: AcademicTermOption[] = [];
+  for (const line of linesOf(rawText)) {
+    const m = line.match(TERM_OPTION_RE);
+    if (!m) continue;
+    const semester: Semester = m[1].toLowerCase() === "hè" ? "SUMMER" : Number(m[1]) as 1 | 2;
+    const academicYear = `${m[2]}-${m[3]}`;
+    const id = `${academicYear}:S${semester}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    options.push({ id, label: line, academicYear, semester, source: "OFFICIAL_ASPX" });
+  }
+  return options;
+}
+
+/**
+ * DUT class-section sample: 1222250.2610.26.87
+ * The second segment is interpreted as YY + term code:
+ * 10 = semester 1, 20 = semester 2, 30 = summer.
+ * If the pattern is unknown, fall back to programme cohort year and emit warning.
+ */
+function resolveTermFromClassCode(classSectionCode: string): { startYear: number; semester: Semester } | null {
+  const segment = classSectionCode.split(".")[1];
+  const match = segment?.match(/^(\d{2})(10|20|30)$/);
+  if (!match) return null;
+  const startYear = 2000 + Number(match[1]);
+  const semester: Semester = match[2] === "10" ? 1 : match[2] === "20" ? 2 : "SUMMER";
+  return { startYear, semester };
+}
+
+export function resolveImportedTerm(
+  classSectionCodes: string[],
+  programme: ProgrammeContext,
+  warnings: string[],
+): ResolvedAcademicTerm | null {
+  const detected = classSectionCodes.map(resolveTermFromClassCode).filter((x): x is { startYear: number; semester: Semester } => x !== null);
+  const signatures = [...new Set(detected.map(x => `${x.startYear}:${x.semester}`))];
+  let startYear: number;
+  let semester: Semester;
+  let resolution: ResolvedAcademicTerm["resolution"];
+
+  if (signatures.length === 1) {
+    [startYear, semester] = signatures[0].split(":").map((v, i) => i === 0 ? Number(v) : (v === "SUMMER" ? "SUMMER" : Number(v))) as [number, Semester];
+    resolution = "CLASS_CODE";
+  } else {
+    if (signatures.length > 1) warnings.push("MIXED_TERM_CLASS_CODES");
+    const cohort = extractProgrammeCohortYear(programme.programName);
+    if (!cohort) return null;
+    startYear = cohort;
+    semester = 1;
+    resolution = "PROGRAMME_FALLBACK";
+    warnings.push("TERM_RESOLVED_FROM_PROGRAMME_FALLBACK");
+  }
+
+  const endYear = startYear + 1;
+  const academicYear = `${startYear}-${endYear}`;
+  const id = `${academicYear}:S${semester}`;
+  const semesterLabel = semester === "SUMMER" ? "Hè" : `HK${semester}`;
+  return {
+    id,
+    label: `${semesterLabel} · ${academicYear}`,
+    academicYear,
+    semester,
+    startYear,
+    endYear,
+    resolution,
+    programmeCode: programme.programCode,
+    programmeName: programme.programName,
+    source: "OFFICIAL_ASPX",
+  };
+}
+
+function extractCourseCode(classSectionCode: string): string { return classSectionCode.split(".")[0]; }
+function isRowStart(lines: string[], i: number): boolean { return isInteger(lines[i]) && isClassCode(lines[i + 1]); }
+
+function parseMeetings(raw: string): MeetingPattern[] {
+  return raw.split(";").map(clean).filter(Boolean).map(part => {
+    const bits = part.split(",").map(clean);
+    const day = bits[0]?.match(/^Thứ\s*(\d+)$/i);
+    const p = bits[1] ?? "";
+    let periods: number[] = [];
+    if (/^\d+-\d+$/.test(p)) {
+      const [a, b] = p.split("-").map(Number);
+      periods = Array.from({ length: b - a + 1 }, (_, x) => a + x);
+    } else if (isInteger(p)) periods = [Number(p)];
+    return { weekday: day ? Number(day[1]) : 0, periods, room: bits.slice(2).join(", "), raw: part };
+  });
+}
+
+function parseWeeks(raw: string): WeekRange[] {
+  return raw.split(";").map(clean).filter(Boolean).map(part => {
+    const [a, b = a] = part.split("-").map(Number);
+    return { start: a, end: b };
+  }).filter(x => Number.isFinite(x.start) && Number.isFinite(x.end));
+}
+
+function normalizeDate(raw: string): string | null {
+  const m = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+}
+function normalizeTime(raw: string): string | null {
+  const m = raw.trim().match(/^(\d{1,2})(?:h|:)(\d{2})?/i);
+  return m ? `${pad2(Number(m[1]))}:${pad2(Number(m[2] ?? 0))}` : null;
+}
+
+function collectClassCodes(rawText: string): string[] {
+  return [...new Set(linesOf(rawText).filter(isClassCode))];
+}
+
+function parseSchedules(lines: string[], term: ResolvedAcademicTerm, importedAt: string, warnings: string[]): OfficialClassSchedule[] {
+  const start = locate(lines, "Lịch học");
+  const end = locate(lines, "Lịch thi");
+  if (start < 0) { warnings.push("SCHEDULE_SECTION_NOT_FOUND"); return []; }
+  const section = lines.slice(start + 1, end < 0 ? lines.length : end);
+  const output: OfficialClassSchedule[] = [];
+  for (let i = 0; i < section.length;) {
+    if (!isRowStart(section, i)) { i += 1; continue; }
+    const sequence = Number(section[i]);
+    const classSectionCode = section[i + 1];
+    const className = section[i + 2];
+    const credits = Number(section[i + 3]);
+    let cursor = i + 4;
+    const tail: string[] = [];
+    while (cursor < section.length && !isRowStart(section, cursor)) tail.push(section[cursor++]);
+    const rawWeeks = tail.at(-1) ?? "";
+    const rawTimetable = tail.at(-2) ?? "";
+    const lecturer = tail.slice(0, -2).join(" ");
+    output.push({
+      id: `${term.id}:${classSectionCode}`,
+      termId: term.id,
+      sequence,
+      classSectionCode,
+      courseCode: extractCourseCode(classSectionCode),
+      className,
+      credits,
+      lecturer,
+      meetings: parseMeetings(rawTimetable),
+      teachingWeeks: parseWeeks(rawWeeks),
+      rawTimetable,
+      rawWeeks,
+      source: "OFFICIAL_ASPX",
+      status: "OFFICIAL",
+      importedAt,
+    });
+    i = cursor;
+  }
+  return output;
+}
+
+function parseExams(lines: string[], term: ResolvedAcademicTerm, importedAt: string, warnings: string[]): OfficialFinalExam[] {
+  const start = locate(lines, "Lịch thi");
+  if (start < 0) { warnings.push("EXAM_SECTION_NOT_FOUND"); return []; }
+  const section = lines.slice(start + 1);
+  const output: OfficialFinalExam[] = [];
+  for (let i = 0; i < section.length;) {
+    if (!isRowStart(section, i)) { i += 1; continue; }
+    const sequence = Number(section[i]);
+    const classSectionCode = section[i + 1];
+    const className = section[i + 2];
+    let cursor = i + 3;
+    const tail: string[] = [];
+    while (cursor < section.length && !isRowStart(section, cursor)) tail.push(section[cursor++]);
+    const detail = tail.find(x => EXAM_DETAIL_RE.test(x)) ?? null;
+    const prefix = detail ? tail.slice(0, tail.indexOf(detail)) : tail;
+    const group = prefix.find(x => x !== "✓" && x !== "-") ?? null;
+    const commonExam = prefix.includes("✓") ? true : null;
+    let examDate = null, examTime = null, room = null, paperCode = null;
+    if (detail) {
+      const m = detail.match(EXAM_DETAIL_RE)!;
+      examDate = normalizeDate(m[1]);
+      room = clean(m[2]);
+      examTime = normalizeTime(m[3]);
+      paperCode = clean(m[4]);
+    }
+    output.push({
+      id: `${term.id}:${classSectionCode}:FINAL`,
+      termId: term.id,
+      sequence,
+      classSectionCode,
+      courseCode: extractCourseCode(classSectionCode),
+      className,
+      examGroup: group,
+      commonExam,
+      examDate,
+      examTime,
+      room,
+      paperCode,
+      rawExamSchedule: detail,
+      source: "OFFICIAL_ASPX",
+      status: "OFFICIAL",
+      importedAt,
+    });
+    i = cursor;
+  }
+  return output;
+}
+
+export function parseScheduleExamTable(rawText: string, programme: ProgrammeContext): ScheduleExamParseResult {
+  const importedAt = new Date().toISOString();
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  if (!rawText.trim()) return {
+    parserVersion: SCHEDULE_EXAM_PARSER_VERSION,
+    availableTermOptions: [], term: null, schedules: [], exams: [],
+    summary: { scheduleCount: 0, totalCredits: 0, examRowCount: 0, scheduledExamCount: 0, unscheduledExamCount: 0 },
+    warnings, errors: ["EMPTY_INPUT"],
+  };
+
+  const availableTermOptions = parseTermOptions(rawText);
+  const classCodes = collectClassCodes(rawText);
+  const term = resolveImportedTerm(classCodes, programme, warnings);
+  if (!term) errors.push("ACADEMIC_TERM_NOT_RESOLVED");
+  if (!term) return {
+    parserVersion: SCHEDULE_EXAM_PARSER_VERSION, availableTermOptions, term: null, schedules: [], exams: [],
+    summary: { scheduleCount: 0, totalCredits: 0, examRowCount: 0, scheduledExamCount: 0, unscheduledExamCount: 0 }, warnings, errors,
+  };
+
+  if (!availableTermOptions.some(x => x.id === term.id)) warnings.push("RESOLVED_TERM_NOT_IN_DROPDOWN_OPTIONS");
+  const lines = linesOf(rawText);
+  const schedules = parseSchedules(lines, term, importedAt, warnings);
+  const exams = parseExams(lines, term, importedAt, warnings);
+  const totalCredits = schedules.reduce((sum, x) => sum + x.credits, 0);
+  const scheduledExamCount = exams.filter(x => x.examDate !== null).length;
+  return {
+    parserVersion: SCHEDULE_EXAM_PARSER_VERSION,
+    availableTermOptions,
+    term,
+    schedules,
+    exams,
+    summary: {
+      scheduleCount: schedules.length,
+      totalCredits,
+      examRowCount: exams.length,
+      scheduledExamCount,
+      unscheduledExamCount: exams.length - scheduledExamCount,
+    },
+    warnings,
+    errors,
+  };
+}

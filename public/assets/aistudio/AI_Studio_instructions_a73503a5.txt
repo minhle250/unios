@@ -1,0 +1,96 @@
+TASK: Integrate UniOS Schedule & Exams parser v1.1 and simplify Import Center labels.
+
+ATTACHED FILES
+- scheduleExamTextParser.v1.1.ts.txt → create scheduleExamTextParser.ts
+- existing fixture/test/changelog files from the previous Schedule & Exams import task
+
+SCOPE LOCK
+- Do not modify the curriculum parser.
+- Do not infer missing exam dates.
+- Do not create options from every historical semester listed in copied dropdown text.
+- Fix adapters/UI/repositories, not authoritative parser behavior.
+- Keep Dynamic Island frozen.
+
+IMPORT CENTER LABELS
+Show only two import modes:
+1. Curriculum
+2. Schedule & Exams
+Remove verbose labels such as “Official ASPX Import Center”, “Curriculum Framework”, and separate schedule/exam parser labels where redundant.
+
+YEAR AND TERM RULES
+1. Curriculum identity: programCode.
+2. Extract cohort year from programName, e.g. PFIEV_K2026 → 2026.
+3. Curriculum selector label: “2026 · PFIEV_K2026”.
+4. Schedule/exam class-section code resolves term:
+   - YY10 → semester 1
+   - YY20 → semester 2
+   - YY30 → summer
+   Example: 1222250.2610.26.87 → HK1 · 2026-2027.
+5. The displayed academic year adds one year to the detected start year.
+6. The copied dropdown may contain many historical options. Parse them for comparison only; do not save or display them unless records for that term were actually imported.
+7. Planner, Courses, Grades, Schedule and Exams must scope data to the selected imported term.
+
+UNIQUE KEYS
+- Curriculum: programCode
+- Curriculum course: programCode + courseCode
+- Imported term: academicYear + semester
+- Schedule: termId + classSectionCode
+- Exam: termId + classSectionCode + FINAL
+
+Re-importing the same key must produce UPDATE or UNCHANGED, never duplicate records or selector options.
+
+FILTERING
+- Saved curriculum selector contains only actually imported programCode values.
+- Saved term selector contains only terms with confirmed imported schedule/exam records.
+- Historical dropdown options copied from ASPX are not automatically persisted.
+- Grades defaults to the selected term and must not mix semester 1 and semester 2.
+
+DELETE OPTION
+Add an optional delete action to every saved Curriculum and Schedule & Exams selector item.
+- Put Delete inside a context menu, not as the primary action.
+- Show a warning modal with item label, record counts and affected modules.
+- Curriculum deletion removes that program and its curriculum-course records only after explicit confirmation.
+- Term deletion removes schedules and exams for that term only after explicit confirmation.
+- Do not silently delete grades, notes, tasks, evidence or resources. If dependent user data exists, block deletion or offer “detach official source data” instead.
+- Require typing DELETE or the item label for destructive deletion.
+- Support Cancel.
+- Log deletion in Import History.
+
+IMPORT HISTORY
+Use a collapsed history section. Each batch shows:
+- source type
+- curriculum or term label
+- added
+- updated
+- unchanged
+- conflicts
+- invalid
+- timestamp
+- parser version
+
+WORKFLOW
+Paste → Parse → Validate → Preview Diff → Confirm → Save to Dexie → Import Receipt.
+No writes before Confirm.
+
+EXPECTED CONTRACT FOR CURRENT SAMPLE
+Programme context:
+- programCode: 1233021
+- programName: PFIEV_K2026
+Resolved term:
+- academicYear: 2026-2027
+- semester: 1
+- selector label: HK1 · 2026-2027
+Schedules:
+- 10 rows
+- 21 credits
+Exams:
+- 10 rows
+- 7 scheduled
+- 3 unscheduled
+
+DELIVERABLE
+- Changed files only with exact paths.
+- Add/update tests for term filtering, deduplication and deletion safety.
+- Do not refactor unrelated modules.
+- Explain manual test steps.
+- Keep Dynamic Island unchanged.
