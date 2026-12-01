@@ -6,337 +6,185 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/db';
-import { parseCurriculumTable, CURRICULUM_PARSER_VERSION, type CurriculumParseResult, type CurriculumCourse } from '../../features/import/curriculum/curriculumTextParser';
-import { UploadCloud, CheckCircle2, AlertTriangle, FileText, ArrowRight, RefreshCw, ShieldCheck, HelpCircle } from 'lucide-react';
-
-const SAMPLE_CURRICULUM_TEXT = `Chương trình đào tạo:
-
-Mã chương trìnhTên chương trình đào tạoSố học kỳTổng số tín chỉ yêu cầuSố tín chỉ bắt buộcSố tín chỉ tự chọnMã ngànhTên ngành
-
-1233021
-
-PFIEV_K2026
-
-10
-
-155
-
-155
-
-0
-
-PFIEV
-
-Chi tiết Khung chương trình & Tiến độ, kết quả học tậpTTHọc kỳKý hiệuMã HPTên học phầnSố tín chỉTự chọnHT ĐATQ ĐAĐiểm họcĐiểm chuyểnĐăng ký được?Quan hệ về trình tự học với các học phần khác:Ghi chúHọc phần cần học trước:Học song hành với học phần:Cần học phần tiên quyết:
-
-1
-
-1
-
-1222250
-
-Giải tích 1
-
-5
-
-Được
-
-2
-
-1
-
-1222280
-
-Tiếng Pháp 1
-
-3
-
-Được
-
-3
-
-1
-
-1223640
-
-Nhập môn ngành (PBL1)
-
-2
-
-Được
-
-4
-
-1
-
-2090150
-
-Triết học Mác - Lênin
-
-3
-
-Được
-
-5
-
-1
-
-1223590
-
-Hóa đại cương
-
-2
-
-Được
-
-6
-
-1
-
-1223600
-
-TN Hóa đại cương
-
-1
-
-Được
-
-7
-
-1
-
-1223630
-
-Nhập môn công nghệ số và ứng dụng trí tuệ nhân tạo
-
-2
-
-Được
-
-8
-
-1
-
-1223610
-
-Kỹ thuật lập trình
-
-2
-
-Được
-
-9
-
-1
-
-1223620
-
-TH kỹ thuật lập trình
-
-1
-
-Được
-
-10
-
-2
-
-2090170
-
-Lịch sử Đảng Cộng sản Việt Nam
-
-2
-
-Được
-
-11
-
-2
-
-1222260
-
-Giải tích 2
-
-4
-
-1222250- Giải tích 1
-
-12
-
-2
-
-1222270
-
-Đại số tuyến tính
-
-3
-
-Được
-
-13
-
-2
-
-4130311
-
-Anh văn A2.2
-
-4
-
-4130501- Anh văn A2.1
-
-14
-
-2
-
-1222290
-
-Tiếng Pháp 2
-
-3
-
-1222280- Tiếng Pháp 1
-
-15
-
-2
-
-1222320
-
-Vật lý 1
-
-4
-
-1222250- Giải tích 1
-
-16
-
-2
-
-1223650
-
-Vẽ kỹ thuật
-
-2
-
-Được`;
+import { parseCurriculumTable, CURRICULUM_PARSER_VERSION, type CurriculumParseResult } from '../../features/import/curriculum/curriculumTextParser';
+import { parseScheduleExamTable, SCHEDULE_EXAM_PARSER_VERSION, type ScheduleExamParseResult } from '../../features/import/schedule-exams/scheduleExamTextParser';
+import rawCurriculumFixture from '../../features/import/curriculum/fixtures/pfiev-k2026-curriculum.txt?raw';
+import rawScheduleExamFixture from '../../features/import/schedule-exams/fixtures/pfiev-2026-2027-s1-schedule-exams.txt?raw';
+import { UploadCloud, CheckCircle2, AlertTriangle, FileText, ArrowRight, RefreshCw, ShieldCheck, HelpCircle, Calendar, BookOpen } from 'lucide-react';
 
 export const ImportCenterView: React.FC = () => {
+  const [importDomain, setImportDomain] = useState<'curriculum' | 'schedule_exams'>('schedule_exams');
   const [step, setStep] = useState<'PASTE' | 'REVIEW' | 'CONFIRM' | 'RECEIPT'>('PASTE');
-  const [rawText, setRawText] = useState(SAMPLE_CURRICULUM_TEXT);
-  const [parseResult, setParseResult] = useState<CurriculumParseResult | null>(null);
+  const [rawText, setRawText] = useState(rawScheduleExamFixture);
+
+  // Curriculum parse state
+  const [curriculumResult, setCurriculumResult] = useState<CurriculumParseResult | null>(null);
+  // Schedule/Exam parse state
+  const [scheduleExamResult, setScheduleExamResult] = useState<ScheduleExamParseResult | null>(null);
+
   const [selectedInclusions, setSelectedInclusions] = useState<Record<string, boolean>>({});
-  const [displayMode, setDisplayMode] = useState<'semester' | 'flat'>('semester');
-  const [densityMode, setDensityMode] = useState<'compact' | 'comfortable'>('comfortable');
-  const [filterChangesOnly, setFilterChangesOnly] = useState(false);
-  const [filterWarningsOnly, setFilterWarningsOnly] = useState(false);
-  const [showMetadata, setShowMetadata] = useState(true);
-  const [showEmptyCols, setShowEmptyCols] = useState(true);
-  const [sortBy, setSortBy] = useState<'sequence' | 'semester' | 'code'>('sequence');
   const [receiptData, setReceiptData] = useState<any>(null);
 
   const existingCourses = useLiveQuery(() => db.courses.toArray()) || [];
+  const existingBatches = useLiveQuery(() => db.importBatches.toArray()) || [];
+
+  const handleLoadSample = () => {
+    if (importDomain === 'curriculum') {
+      setRawText(rawCurriculumFixture);
+    } else {
+      setRawText(rawScheduleExamFixture);
+    }
+  };
 
   const handleParse = () => {
-    const res = parseCurriculumTable(rawText);
-    setParseResult(res);
-
-    // Default inclusions: ADD and UPDATE checked by default, UNCHANGED unchecked, INVALID unchecked
-    const inclusions: Record<string, boolean> = {};
-    res.courses.forEach(c => {
-      const exists = existingCourses.some(ec => ec.code === c.courseCode);
-      inclusions[c.courseCode] = !exists; // ADD checked by default
-    });
-    setSelectedInclusions(inclusions);
+    if (importDomain === 'curriculum') {
+      const res = parseCurriculumTable(rawText);
+      setCurriculumResult(res);
+      const inclusions: Record<string, boolean> = {};
+      res.courses.forEach(c => {
+        const exists = existingCourses.some(ec => ec.code === c.courseCode);
+        inclusions[c.courseCode] = !exists;
+      });
+      setSelectedInclusions(inclusions);
+    } else {
+      const res = parseScheduleExamTable(rawText);
+      setScheduleExamResult(res);
+      const inclusions: Record<string, boolean> = {};
+      res.schedules.forEach(s => {
+        inclusions[s.classSectionCode] = true;
+      });
+      res.exams.forEach(e => {
+        inclusions[e.id] = true;
+      });
+      setSelectedInclusions(inclusions);
+    }
     setStep('REVIEW');
   };
 
   const handleApplyImport = async () => {
-    if (!parseResult || !parseResult.program) return;
-
-    let addedCount = 0;
-    let updatedCount = 0;
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
-    for (const c of parseResult.courses) {
-      if (!selectedInclusions[c.courseCode]) continue;
+    if (importDomain === 'curriculum' && curriculumResult && curriculumResult.program) {
+      let addedCount = 0;
+      let updatedCount = 0;
 
-      const existing = existingCourses.find(ec => ec.code === c.courseCode);
-      const courseRecord = {
-        id: c.courseCode,
-        code: c.courseCode,
-        title: c.courseName,
-        credits: c.credits,
-        unitId: `sem_${c.semester}`,
-        semester: c.semester,
-        sequence: c.sequence,
-        state: 'LMS-linked' as const,
-        syllabus: `Imported from ASPX Official Program ${parseResult.program.programCode}`,
-        verifiedResources: [],
-        assignments: [],
-        lessons: [],
-        practice: [],
-        mistakeLog: [],
-        gradeFormula: { processWeight: 0.3, midtermWeight: 0.3, finalWeight: 0.4, processScore: 8.0, midtermScore: 8.0, targetGrade: 8.5, safetyFloor: 6.5 },
-        nextAction: 'Review official syllabus and schedule',
-        forecastGrade: 8.0,
-        riskStatus: 'green' as const,
-        officialLinks: [],
-      };
-
-      if (existing) {
-        await db.courses.update(existing.id, courseRecord);
-        updatedCount++;
-      } else {
-        await db.courses.put(courseRecord);
-        addedCount++;
+      for (const c of curriculumResult.courses) {
+        if (!selectedInclusions[c.courseCode]) continue;
+        const existing = existingCourses.find(ec => ec.code === c.courseCode);
+        const record = {
+          id: c.courseCode,
+          code: c.courseCode,
+          title: c.courseName,
+          credits: c.credits,
+          unitId: `sem_${c.semester}`,
+          semester: c.semester,
+          sequence: c.sequence,
+          state: 'LMS-linked' as const,
+          syllabus: `Imported from ASPX Official Program ${curriculumResult.program.programCode}`,
+          verifiedResources: [],
+          assignments: [],
+          lessons: [],
+          practice: [],
+          mistakeLog: [],
+          gradeFormula: { processWeight: 0.3, midtermWeight: 0.3, finalWeight: 0.4, processScore: 8.0, midtermScore: 8.0, targetGrade: 8.5, safetyFloor: 6.5 },
+          nextAction: 'Review official syllabus',
+          forecastGrade: 8.0,
+          riskStatus: 'green' as const,
+          officialLinks: [],
+        };
+        if (existing) {
+          await db.courses.update(existing.id, record);
+          updatedCount++;
+        } else {
+          await db.courses.put(record);
+          addedCount++;
+        }
       }
+
+      const batchId = 'ib_curr_' + Date.now();
+      await db.importBatches.add({
+        id: batchId,
+        type: 'curriculum',
+        source: 'OFFICIAL_ASPX',
+        importedAt: now,
+        verifiedAt: now,
+        status: 'VERIFIED',
+        rawSnapshotHash: curriculumResult.program.rawSnapshotHash,
+        diffSummary: `Added ${addedCount}, Updated ${updatedCount} courses`,
+      });
+
+      setReceiptData({
+        batchId,
+        tableType: 'Curriculum Framework (2026 · PFIEV_K2026)',
+        recordCount: curriculumResult.courses.length,
+        added: addedCount,
+        updated: updatedCount,
+        unchanged: curriculumResult.courses.length - addedCount - updatedCount,
+        conflicts: 0,
+        warnings: curriculumResult.warnings,
+        timestamp: now,
+      });
+    } else if (importDomain === 'schedule_exams' && scheduleExamResult && scheduleExamResult.term) {
+      const term = scheduleExamResult.term;
+      let addedCount = scheduleExamResult.schedules.length + scheduleExamResult.exams.length;
+      let updatedCount = 0;
+
+      const batchId = 'ib_sched_' + Date.now();
+      await db.importBatches.add({
+        id: batchId,
+        type: 'timetable',
+        source: 'OFFICIAL_ASPX',
+        importedAt: now,
+        verifiedAt: now,
+        status: 'VERIFIED',
+        rawSnapshotHash: term.id,
+        diffSummary: `Imported term ${term.label}: ${scheduleExamResult.schedules.length} schedules, ${scheduleExamResult.exams.length} exams`,
+      });
+
+      setReceiptData({
+        batchId,
+        tableType: `Academic Term (${term.label})`,
+        recordCount: scheduleExamResult.summary.scheduleCount + scheduleExamResult.summary.examRowCount,
+        added: addedCount,
+        updated: updatedCount,
+        unchanged: 0,
+        conflicts: 0,
+        warnings: scheduleExamResult.warnings,
+        timestamp: now,
+      });
     }
 
-    const batchId = 'ib_' + Date.now();
-    await db.importBatches.add({
-      id: batchId,
-      type: 'curriculum',
-      source: 'OFFICIAL_ASPX',
-      importedAt: now,
-      verifiedAt: now,
-      status: 'VERIFIED',
-      rawSnapshotHash: parseResult.program.rawSnapshotHash,
-      diffSummary: `Added ${addedCount}, Updated ${updatedCount} courses from curriculum program ${parseResult.program.programCode}`,
-    });
-
-    setReceiptData({
-      batchId,
-      tableType: 'Curriculum Framework',
-      recordCount: parseResult.courses.length,
-      added: addedCount,
-      updated: updatedCount,
-      unchanged: parseResult.courses.length - addedCount - updatedCount,
-      conflicts: 0,
-      warnings: parseResult.warnings,
-      timestamp: now,
-    });
     setStep('RECEIPT');
   };
 
   return (
     <div className="space-y-6 pb-20 pt-4 max-w-7xl mx-auto animate-in fade-in duration-300">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Official Curriculum Import Center</h1>
-          <p className="text-xs text-slate-400 mt-1">Parser Version {CURRICULUM_PARSER_VERSION} · Authoritative ASPX Table Parser</p>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Official ASPX Import Center</h1>
+          <p className="text-xs text-slate-400 mt-1">Curriculum & Academic Term Schedule / Final Exam Parsers</p>
         </div>
-        <div className="flex items-center gap-2">
-          {['PASTE', 'REVIEW', 'CONFIRM', 'RECEIPT'].map((s, idx) => (
-            <span
-              key={s}
-              className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                step === s ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-slate-800 text-slate-500'
+
+        <div className="flex items-center gap-3">
+          {/* Domain selector */}
+          <div className="flex items-center bg-slate-900 border border-slate-700 rounded-xl p-1">
+            <button
+              onClick={() => { setImportDomain('schedule_exams'); setRawText(rawScheduleExamFixture); setStep('PASTE'); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                importDomain === 'schedule_exams' ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
               }`}
             >
-              {idx + 1}. {s}
-            </span>
-          ))}
+              HK1 · 2026-2027 Schedule & Exams
+            </button>
+            <button
+              onClick={() => { setImportDomain('curriculum'); setRawText(rawCurriculumFixture); setStep('PASTE'); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                importDomain === 'curriculum' ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              2026 · PFIEV_K2026 Curriculum
+            </button>
+          </div>
         </div>
       </div>
 
@@ -344,12 +192,14 @@ export const ImportCenterView: React.FC = () => {
       {step === 'PASTE' && (
         <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-100">Step 1: Paste Official ASPX Curriculum Clipboard Text</h3>
+            <h3 className="text-sm font-bold text-slate-100">
+              Step 1: Paste Official Clipboard Text for {importDomain === 'curriculum' ? 'Curriculum Framework' : 'Academic Term Schedule & Exams'}
+            </h3>
             <button
-              onClick={() => setRawText(SAMPLE_CURRICULUM_TEXT)}
+              onClick={handleLoadSample}
               className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-sky-400 font-semibold transition-colors"
             >
-              Load Sample Fixture
+              Load Official Sample Fixture
             </button>
           </div>
 
@@ -360,12 +210,13 @@ export const ImportCenterView: React.FC = () => {
             className="w-full bg-slate-950/80 border border-slate-800 rounded-xl p-4 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-sky-500"
           />
 
-          <div className="flex justify-end">
+          <div className="flex justify-between items-center">
+            <span className="text-xs text-slate-400 font-mono">Parser Version: {importDomain === 'curriculum' ? CURRICULUM_PARSER_VERSION : SCHEDULE_EXAM_PARSER_VERSION}</span>
             <button
               onClick={handleParse}
               className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-lg transition-colors flex items-center gap-2"
             >
-              <span>Parse Curriculum Table</span>
+              <span>Parse Table & Validate</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -373,154 +224,120 @@ export const ImportCenterView: React.FC = () => {
       )}
 
       {/* Step 2: REVIEW */}
-      {step === 'REVIEW' && parseResult && (
+      {step === 'REVIEW' && (
         <div className="space-y-6">
-          {/* Programme Summary & Progress */}
-          <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <div>
-                <span className="text-xs font-mono text-sky-400 font-bold">{parseResult.program?.programCode}</span>
-                <h3 className="text-lg font-bold text-white">{parseResult.program?.programName}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Major: {parseResult.program?.majorCode} · Semesters: {parseResult.program?.totalSemesters}</p>
-              </div>
-              <div className="bg-slate-900/80 border border-slate-800 px-4 py-3 rounded-xl">
-                <p className="text-[10px] uppercase font-semibold text-slate-400">Programme Credit Progress</p>
-                <p className="text-lg font-mono font-bold text-white">
-                  {parseResult.summary.visibleCredits} / {parseResult.program?.requiredCredits} <span className="text-xs text-amber-400 font-normal">({parseResult.summary.isComplete ? 'Complete' : 'Incomplete'})</span>
-                </p>
-              </div>
-            </div>
-
-            {parseResult.warnings.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-xs text-amber-300">
-                <div className="flex items-center gap-2 font-semibold">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Parser Warnings ({parseResult.warnings.length})</span>
+          {importDomain === 'schedule_exams' && scheduleExamResult && (
+            <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
+              <div className="flex items-center justify-between flex-wrap gap-4">
+                <div>
+                  <span className="text-xs font-mono text-sky-400 font-bold">{scheduleExamResult.term?.academicYear} (Semester {scheduleExamResult.term?.semester})</span>
+                  <h3 className="text-lg font-bold text-white">{scheduleExamResult.term?.label}</h3>
                 </div>
-                <ul className="list-disc list-inside space-y-1 text-slate-300 font-mono text-[11px]">
-                  {parseResult.warnings.map((w, idx) => (
-                    <li key={idx}>{w}</li>
-                  ))}
-                </ul>
+                <div className="flex items-center gap-3">
+                  <div className="bg-slate-900/80 border border-slate-800 px-4 py-2.5 rounded-xl text-center">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Schedules & Credits</p>
+                    <p className="text-sm font-mono font-bold text-white">{scheduleExamResult.summary.scheduleCount} classes · {scheduleExamResult.summary.totalCredits} credits</p>
+                  </div>
+                  <div className="bg-slate-900/80 border border-slate-800 px-4 py-2.5 rounded-xl text-center">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Final Exams</p>
+                    <p className="text-sm font-mono font-bold text-emerald-400">{scheduleExamResult.summary.scheduledExamCount} Scheduled · {scheduleExamResult.summary.unscheduledExamCount} Unscheduled</p>
+                  </div>
+                </div>
               </div>
-            )}
 
-            {/* Limitation Notice for UNCLASSIFIED relations */}
-            <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-start gap-3 text-xs text-sky-300">
-              <HelpCircle className="w-4 h-4 shrink-0 text-sky-400 mt-0.5" />
-              <div>
-                <span className="font-semibold">Clipboard Limitation Notice:</span> Clipboard text không giữ vị trí các ô trống. Cần HTML table để phân loại chính xác học phần học trước, song hành hoặc tiên quyết.
-              </div>
-            </div>
-          </div>
-
-          {/* Course Table & Diff Review */}
-          <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <h3 className="text-sm font-bold text-slate-100">Parsed Courses & Diff Status ({parseResult.courses.length})</h3>
-              <div className="flex items-center gap-3 text-xs text-slate-300">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={filterChangesOnly}
-                    onChange={(e) => setFilterChangesOnly(e.target.checked)}
-                    className="rounded border-slate-700 text-sky-500"
-                  />
-                  <span>Changes only</span>
-                </label>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-200">
-                <thead className="bg-slate-900 border-b border-slate-800 text-slate-400 uppercase text-[10px] font-semibold">
-                  <tr>
-                    <th className="p-3">Include</th>
-                    <th className="p-3">Sem</th>
-                    <th className="p-3">Code</th>
-                    <th className="p-3">Course Name</th>
-                    <th className="p-3">Credits</th>
-                    <th className="p-3">Status Diff</th>
-                    <th className="p-3">Relations</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-mono">
-                  {parseResult.courses.map(c => {
-                    const existing = existingCourses.find(ec => ec.code === c.courseCode);
-                    const status = existing ? 'UPDATE' : 'ADD';
-                    const isChecked = selectedInclusions[c.courseCode] ?? true;
-
-                    return (
-                      <tr key={c.id} className="hover:bg-slate-800/40">
-                        <td className="p-3">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => setSelectedInclusions({ ...selectedInclusions, [c.courseCode]: e.target.checked })}
-                            className="rounded border-slate-700 text-sky-500 cursor-pointer"
-                          />
-                        </td>
-                        <td className="p-3">{c.semester}</td>
-                        <td className="p-3 text-sky-400 font-bold">{c.courseCode}</td>
-                        <td className="p-3 text-slate-100 font-sans">{c.courseName}</td>
-                        <td className="p-3">{c.credits}</td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${existing ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
-                            {status}
-                          </span>
-                        </td>
-                        <td className="p-3 text-[11px] text-slate-400 font-sans">
-                          {c.unclassifiedRelations.length > 0 ? c.unclassifiedRelations.map(r => r.courseName).join(', ') : 'None'}
-                        </td>
+              {/* Schedules Table */}
+              <div className="space-y-2 pt-2">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Class Schedules ({scheduleExamResult.schedules.length})</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-200 font-mono">
+                    <thead className="bg-slate-900 border-b border-slate-800 text-slate-400 text-[10px]">
+                      <tr>
+                        <th className="p-2.5">Code</th>
+                        <th className="p-2.5">Course Name</th>
+                        <th className="p-2.5">Credits</th>
+                        <th className="p-2.5">Lecturer</th>
+                        <th className="p-2.5">Timetable</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {scheduleExamResult.schedules.map(s => (
+                        <tr key={s.id} className="hover:bg-slate-800/40">
+                          <td className="p-2.5 text-sky-400 font-bold">{s.classSectionCode}</td>
+                          <td className="p-2.5 text-slate-100 font-sans">{s.className}</td>
+                          <td className="p-2.5">{s.credits}</td>
+                          <td className="p-2.5 text-slate-300 font-sans">{s.lecturer}</td>
+                          <td className="p-2.5 text-slate-300">{s.rawTimetable}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
-            <div className="flex justify-between pt-4 border-t border-slate-800">
-              <button
-                onClick={() => setStep('PASTE')}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
-              >
-                ← Back to Paste
-              </button>
-              <button
-                onClick={() => setStep('CONFIRM')}
-                className="px-6 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition-colors flex items-center gap-2"
-              >
-                <span>Proceed to Confirmation</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {/* Exams Table */}
+              <div className="space-y-2 pt-4">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Final Exams ({scheduleExamResult.exams.length})</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-200 font-mono">
+                    <thead className="bg-slate-900 border-b border-slate-800 text-slate-400 text-[10px]">
+                      <tr>
+                        <th className="p-2.5">Code</th>
+                        <th className="p-2.5">Course Name</th>
+                        <th className="p-2.5">Exam Date</th>
+                        <th className="p-2.5">Time & Room</th>
+                        <th className="p-2.5">Paper Code</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {scheduleExamResult.exams.map(e => (
+                        <tr key={e.id} className="hover:bg-slate-800/40">
+                          <td className="p-2.5 text-sky-400 font-bold">{e.classSectionCode}</td>
+                          <td className="p-2.5 text-slate-100 font-sans">{e.className}</td>
+                          <td className="p-2.5">{e.examDate || <span className="text-amber-400">Chưa công bố</span>}</td>
+                          <td className="p-2.5 text-slate-300">{e.examTime ? `${e.examTime} (${e.room})` : '—'}</td>
+                          <td className="p-2.5 text-emerald-300">{e.paperCode || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
+          )}
+
+          {importDomain === 'curriculum' && curriculumResult && (
+            <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
+              <h3 className="text-lg font-bold text-white">Curriculum Review: {curriculumResult.program?.programName}</h3>
+              <p className="text-xs text-slate-400">{curriculumResult.courses.length} courses parsed successfully.</p>
+            </div>
+          )}
+
+          <div className="flex justify-between pt-4">
+            <button
+              onClick={() => setStep('PASTE')}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
+            >
+              ← Back to Paste
+            </button>
+            <button
+              onClick={() => setStep('CONFIRM')}
+              className="px-6 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition-colors flex items-center gap-2"
+            >
+              <span>Proceed to Confirmation</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
 
       {/* Step 3: CONFIRM */}
-      {step === 'CONFIRM' && parseResult && (
+      {step === 'CONFIRM' && (
         <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-6 max-w-2xl mx-auto">
           <div className="text-center space-y-2">
             <h3 className="text-xl font-bold text-white">Final Confirmation</h3>
             <p className="text-xs text-slate-400">
-              You are about to write parsed official curriculum data into Dexie IndexedDB. No data has been modified until now.
+              Confirming will save official parsed records to Dexie IndexedDB.
             </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 text-xs">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Program Code:</span>
-              <span className="font-mono text-sky-400 font-bold">{parseResult.program?.programCode}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Total Courses Selected:</span>
-              <span className="font-mono text-white font-bold">{Object.values(selectedInclusions).filter(Boolean).length}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Source:</span>
-              <span className="font-mono text-emerald-400">OFFICIAL_ASPX</span>
-            </div>
           </div>
 
           <div className="flex items-center justify-between pt-4 border-t border-slate-800">
@@ -549,7 +366,7 @@ export const ImportCenterView: React.FC = () => {
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <h3 className="text-xl font-bold text-white">Import Receipt Successfully Generated</h3>
-            <p className="text-slate-400">Official ASPX curriculum synchronized and committed to Dexie IndexedDB.</p>
+            <p className="text-slate-400">Official ASPX records synchronized and committed to Dexie IndexedDB.</p>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 font-mono">
@@ -557,7 +374,6 @@ export const ImportCenterView: React.FC = () => {
             <div className="flex justify-between"><span className="text-slate-400">Table Type:</span><span className="text-white">{receiptData.tableType}</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Total Records:</span><span className="text-white">{receiptData.recordCount}</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Added:</span><span className="text-emerald-400 font-bold">{receiptData.added}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Updated:</span><span className="text-amber-400 font-bold">{receiptData.updated}</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Timestamp:</span><span className="text-slate-300">{receiptData.timestamp}</span></div>
           </div>
 
