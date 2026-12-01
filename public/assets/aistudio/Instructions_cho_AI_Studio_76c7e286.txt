@@ -1,0 +1,74 @@
+TASK: Replace the current Schedule & Exams integration with parser/projector v2.0 and remove all demo schedule projections.
+
+EVIDENCE FROM THE ATTACHED PDF
+The current Planner renders “Giải tích 1” and “Hóa đại cương” on every weekday. That is a view-model bug. Each parsed meeting already has one weekday and must be projected only into that weekday. Home also still shows CS101/CS202/CS311 demo records, proving imported official data is not the single source of truth.
+
+FILES
+- scheduleExamTextParser.v2.0.ts.txt -> src/features/import/scheduleExam/scheduleExamTextParser.ts
+- scheduleExamTextParser.v2.0.test.ts.txt -> src/features/import/scheduleExam/scheduleExamTextParser.test.ts
+- Keep the exact RAW-ASPX fixture unchanged.
+
+SCOPE LOCK
+Do not change Curriculum parser. Do not touch Dynamic Island. Do not manually inject schedules, credits, exam dates, course names, or semester labels. Remove fallback/demo rows from Planner and Home official timeline.
+
+AUTHORITATIVE DATA FLOW
+RAW textarea
+→ parseScheduleExamTable(raw, programmeContext)
+→ Preview/Confirm
+→ upsert official term/schedules/exams in Dexie
+→ selectors read persisted official rows
+→ buildTeachingWeekOptions(schedules)
+→ projectScheduleWeek(schedules, selectedWeek)
+→ Planner renders the projection.
+
+WEEK RULES
+1. Derive minimum week from all parsed teaching ranges. Current input min = 4.
+2. Derive maximum week. Current input max = 20.
+3. Week selector is the continuous list 4..20, including empty weeks.
+4. A class appears only when selectedWeek belongs to one of its ranges.
+5. A meeting appears only in meeting.weekday.
+6. Week 9-12 must render an empty weekly grid because no current class has those weeks.
+7. Week 17 must include TH KTLT on Thursday and TN Hóa on Saturday.
+8. Do not show calendar dates because no official week-to-date anchor exists. Use labels “Tuần 4”, “Tuần 5”, etc. Add dates later only after an official anchor is supplied.
+
+PLANNER UI
+- Week mode: columns Monday through Sunday; empty day stays empty.
+- Week selector: previous, next, dropdown from 4 to 20.
+- Day mode: select weekday within selected teaching week, not a fabricated date.
+- Sort within each day by startPeriod.
+- Cards show course, period range, room, lecturer, and active week ranges.
+- Use empty state “Không có lịch học trong tuần/ngày này.”
+
+EXAMS UI
+- Build options only from groupScheduledExamsByDate(exams).
+- Options: 03/01, 06/01, 09/01, 10/01, 12/01, 14/01, 16/01/2027.
+- Within a date sort 07:00 before 09:00 before 13:00.
+- Show course, time, room, exam group, common exam if known, and paper code.
+- Undated exams go into collapsed “Chưa công bố (3)”; they do not create date options.
+
+TERM FILTER
+- Parse all 13 historical portal options only as reference evidence.
+- Infer the imported term from actual class-section rows.
+- Persist/display only terms that have confirmed imported rows.
+- Current import creates only HK1 · 2026-2027.
+- Never create HK2 or historical options merely because their names occur in the portal dropdown text.
+
+DELETE OPTION
+Keep delete as an additional action. Warn with affected schedule/exam counts. Cancel changes nothing. Confirm deletes only official schedule/exam rows for that term, not notes/tasks/grades/resources.
+
+HOME
+Replace CS101/CS202/CS311 fictional official timeline/exams with selectors derived from persisted official schedules/exams. If no official data exists, render an empty state, not demo data.
+
+ACCEPTANCE TESTS
+- Raw fixture: 10 schedules, credits 21, 10 exams, 7 dated, 3 undated.
+- Week options exactly 4..20.
+- Week 4 weekday distribution matches test.
+- Week 9 is empty.
+- Week 17 contains TH KTLT Thursday and TN Hóa Saturday.
+- No course is repeated across unrelated weekdays.
+- No dates appear in teaching-week view without anchor.
+- Re-import creates UPDATE/UNCHANGED, not duplicates.
+- Reload preserves planner data.
+
+DELIVERABLE
+Return exact changed paths, root cause, tests pass/fail, and manual verification steps. No unrelated refactor.

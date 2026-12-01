@@ -1,0 +1,315 @@
+/**
+ * UniOS Schedule & Exams parser v2.0.0
+ * Source contract: untouched clipboard text copied from the official ASPX page.
+ * Do not sanitize fixtures by hand. Do not inject demo rows after parsing.
+ */
+export const SCHEDULE_EXAM_PARSER_VERSION = "2.0.0";
+
+export type SemesterKind = 1 | 2 | "SUMMER";
+
+export interface ProgrammeContext {
+  programCode: string;
+  programName: string;
+}
+
+export interface AcademicTermOption {
+  id: string;
+  academicYear: string;
+  semester: SemesterKind;
+  label: string;
+}
+
+export interface WeekRange { start: number; end: number }
+export interface Meeting {
+  weekday: number; // 2..8, with 8 = Sunday
+  startPeriod: number;
+  endPeriod: number;
+  room: string;
+  raw: string;
+}
+
+export interface ScheduleRow {
+  id: string;
+  termId: string;
+  sequence: number;
+  classSectionCode: string;
+  courseCode: string;
+  className: string;
+  credits: number;
+  lecturer: string;
+  timetableRaw: string;
+  meetings: Meeting[];
+  teachingWeeksRaw: string;
+  teachingWeeks: WeekRange[];
+  source: "OFFICIAL_ASPX";
+}
+
+export interface ExamRow {
+  id: string;
+  termId: string;
+  sequence: number;
+  classSectionCode: string;
+  courseCode: string;
+  className: string;
+  examGroup: string | null;
+  commonExam: boolean | null;
+  examDate: string | null; // YYYY-MM-DD
+  examTime: string | null; // HH:mm
+  room: string | null;
+  paperCode: string | null;
+  published: boolean;
+  source: "OFFICIAL_ASPX";
+}
+
+export interface ParserSummary {
+  totalCredits: number;
+  scheduleCount: number;
+  examCount: number;
+  scheduledExamCount: number;
+  unscheduledExamCount: number;
+  minTeachingWeek: number | null;
+  maxTeachingWeek: number | null;
+}
+
+export interface ScheduleExamParseResult {
+  programmeContext: ProgrammeContext;
+  allPortalOptions: AcademicTermOption[];
+  term: AcademicTermOption | null;
+  eligibleDropdownOptions: AcademicTermOption[];
+  schedules: ScheduleRow[];
+  exams: ExamRow[];
+  summary: ParserSummary;
+  warnings: string[];
+  errors: string[];
+}
+
+const CLASS_CODE_RE = /^\d{7}\.\d{4}\.\d{2}\.\w+$/;
+const DATE_LINE_RE = /^Ngày\s*:/i;
+const WEEK_RANGE_RE = /^\d{1,2}-\d{1,2}(?:;\d{1,2}-\d{1,2})*$/;
+const TIMETABLE_RE = /^Thứ\s+[2-7CNcn]+\s*,/i;
+
+function clean(value: string): string {
+  return value.replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").trim();
+}
+
+function linesOf(raw: string): string[] {
+  return raw.replace(/\r\n?/g, "\n").split("\n").map(clean).filter(Boolean);
+}
+
+function normalizeText(raw: string): string {
+  return raw.replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+}
+
+function semesterLabel(semester: SemesterKind): string {
+  return semester === "SUMMER" ? "Hè" : `HK${semester}`;
+}
+
+function semesterId(academicYear: string, semester: SemesterKind): string {
+  return `${academicYear}:${semester === "SUMMER" ? "SUMMER" : `S${semester}`}`;
+}
+
+export function parseAllTermOptions(raw: string): AcademicTermOption[] {
+  const text = normalizeText(raw);
+  const re = /Học kỳ\s+(1|2|Hè)\s+năm học\s+(\d{4}-\d{4})/gi;
+  const seen = new Set<string>();
+  const result: AcademicTermOption[] = [];
+  for (const match of text.matchAll(re)) {
+    const semester: SemesterKind = match[1].toLowerCase() === "hè" ? "SUMMER" : Number(match[1]) as 1|2;
+    const academicYear = match[2];
+    const id = semesterId(academicYear, semester);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push({ id, academicYear, semester, label: `${semesterLabel(semester)} · ${academicYear}` });
+  }
+  return result;
+}
+
+function inferTermFromClassCodes(codes: string[]): AcademicTermOption | null {
+  const counts = new Map<string, { option: AcademicTermOption; count: number }>();
+  for (const code of codes) {
+    const m = code.match(/^\d{7}\.(\d{2})(10|20|30)\./);
+    if (!m) continue;
+    const startYear = 2000 + Number(m[1]);
+    const academicYear = `${startYear}-${startYear + 1}`;
+    const semester: SemesterKind = m[2] === "10" ? 1 : m[2] === "20" ? 2 : "SUMMER";
+    const option = { id: semesterId(academicYear, semester), academicYear, semester, label: `${semesterLabel(semester)} · ${academicYear}` };
+    const current = counts.get(option.id);
+    counts.set(option.id, { option, count: (current?.count ?? 0) + 1 });
+  }
+  return [...counts.values()].sort((a,b) => b.count-a.count)[0]?.option ?? null;
+}
+
+function splitSections(raw: string): { schedule: string[]; exams: string[] } {
+  const lines = linesOf(raw);
+  const scheduleTitle = lines.findIndex(x => x === "Lịch học");
+  const examTitle = lines.findIndex(x => x === "Lịch thi");
+  if (scheduleTitle < 0 || examTitle < 0 || examTitle <= scheduleTitle) return { schedule: [], exams: [] };
+  return { schedule: lines.slice(scheduleTitle + 1, examTitle), exams: lines.slice(examTitle + 1) };
+}
+
+function isRowStart(tokens: string[], i: number): boolean {
+  return /^\d+$/.test(tokens[i] ?? "") && CLASS_CODE_RE.test(tokens[i+1] ?? "");
+}
+
+function rowChunks(tokens: string[]): string[][] {
+  const starts: number[] = [];
+  for (let i=0;i<tokens.length-1;i++) if (isRowStart(tokens,i)) starts.push(i);
+  return starts.map((start, idx) => tokens.slice(start, starts[idx+1] ?? tokens.length));
+}
+
+function courseCodeOf(classSectionCode: string): string {
+  return classSectionCode.split(".")[0];
+}
+
+export function parseWeekRanges(raw: string): WeekRange[] {
+  if (!WEEK_RANGE_RE.test(raw)) return [];
+  return raw.split(";").map(part => {
+    const [start,end] = part.split("-").map(Number);
+    return { start, end };
+  });
+}
+
+function weekdayNumber(raw: string): number | null {
+  const normalized = raw.toLowerCase();
+  if (normalized === "cn") return 8;
+  const n = Number(normalized);
+  return n >= 2 && n <= 7 ? n : null;
+}
+
+export function parseMeetings(raw: string): Meeting[] {
+  return raw.split(";").map(clean).flatMap(part => {
+    const m = part.match(/^Thứ\s+([2-7]|CN)\s*,\s*(\d{1,2})-(\d{1,2})\s*,\s*(.+)$/i);
+    if (!m) return [];
+    const weekday = weekdayNumber(m[1]);
+    if (weekday == null) return [];
+    return [{ weekday, startPeriod: Number(m[2]), endPeriod: Number(m[3]), room: clean(m[4]), raw: part }];
+  });
+}
+
+function parseScheduleRows(tokens: string[], termId: string, warnings: string[]): ScheduleRow[] {
+  return rowChunks(tokens).flatMap(chunk => {
+    const sequence = Number(chunk[0]);
+    const classSectionCode = chunk[1];
+    const weekIndex = chunk.findIndex((x,i) => i>1 && WEEK_RANGE_RE.test(x));
+    const timetableIndex = chunk.findIndex((x,i) => i>1 && TIMETABLE_RE.test(x));
+    if (weekIndex < 0 || timetableIndex < 0 || timetableIndex >= weekIndex) {
+      warnings.push(`SCHEDULE_ROW_UNPARSED:${classSectionCode}`);
+      return [];
+    }
+    let creditIndex = -1;
+    for (let i=2;i<timetableIndex;i++) if (/^\d+(?:[.,]\d+)?$/.test(chunk[i])) { creditIndex=i; break; }
+    if (creditIndex < 0) {
+      warnings.push(`SCHEDULE_CREDITS_MISSING:${classSectionCode}`);
+      return [];
+    }
+    const className = chunk.slice(2, creditIndex).join(" ").trim();
+    const credits = Number(chunk[creditIndex].replace(",","."));
+    const lecturer = chunk.slice(creditIndex+1, timetableIndex).join(" ").trim();
+    const timetableRaw = chunk[timetableIndex];
+    const teachingWeeksRaw = chunk[weekIndex];
+    return [{
+      id: `${termId}:${classSectionCode}`,
+      termId, sequence, classSectionCode, courseCode: courseCodeOf(classSectionCode),
+      className, credits, lecturer, timetableRaw, meetings: parseMeetings(timetableRaw),
+      teachingWeeksRaw, teachingWeeks: parseWeekRanges(teachingWeeksRaw), source: "OFFICIAL_ASPX" as const,
+    }];
+  });
+}
+
+function normalizeTime(raw: string): string | null {
+  const value = clean(raw);
+  let m = value.match(/^(\d{1,2})h(\d{2})$/i);
+  if (!m) m = value.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return null;
+  return `${m[1].padStart(2,"0")}:${m[2]}`;
+}
+
+function isoDate(ddmmyyyy: string): string | null {
+  const m = ddmmyyyy.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+}
+
+function parseExamDetail(line: string): Pick<ExamRow,"examDate"|"examTime"|"room"|"paperCode"> {
+  const m = line.match(/Ngày:\s*(\d{2}\/\d{2}\/\d{4}),\s*Phòng:\s*([^,]+),\s*Giờ:\s*([^,]+),\s*Xuất:\s*(.+)$/i);
+  if (!m) return { examDate:null, examTime:null, room:null, paperCode:null };
+  return { examDate: isoDate(m[1]), room: clean(m[2]), examTime: normalizeTime(m[3]), paperCode: clean(m[4]) };
+}
+
+function parseExamRows(tokens: string[], termId: string, scheduleByCode: Map<string,ScheduleRow>, warnings: string[]): ExamRow[] {
+  return rowChunks(tokens).map(chunk => {
+    const sequence = Number(chunk[0]);
+    const classSectionCode = chunk[1];
+    const schedule = scheduleByCode.get(classSectionCode);
+    const detailLine = chunk.find(DATE_LINE_RE.test.bind(DATE_LINE_RE)) ?? null;
+    const detailIndex = detailLine ? chunk.indexOf(detailLine) : chunk.length;
+    let className = schedule?.className ?? clean(chunk[2] ?? "");
+    let cursor = schedule ? 2 + (className ? 1 : 0) : 3;
+    // Because clipboard drops blank cells, only accept a short explicit group token.
+    const candidates = chunk.slice(2, detailIndex).filter(x => x !== className);
+    const group = candidates.find(x => /^[A-Z]$|^-$/.test(x)) ?? null;
+    const detail = detailLine ? parseExamDetail(detailLine) : { examDate:null, examTime:null, room:null, paperCode:null };
+    if (detailLine && !detail.examDate) warnings.push(`EXAM_DETAIL_UNPARSED:${classSectionCode}`);
+    return {
+      id:`${termId}:${classSectionCode}:FINAL`, termId, sequence, classSectionCode,
+      courseCode:courseCodeOf(classSectionCode), className, examGroup:group,
+      commonExam:null, ...detail, published:Boolean(detail.examDate), source:"OFFICIAL_ASPX" as const,
+    };
+  });
+}
+
+export function isWeekActive(ranges: WeekRange[], week: number): boolean {
+  return ranges.some(r => week >= r.start && week <= r.end);
+}
+
+export function buildTeachingWeekOptions(schedules: ScheduleRow[]): number[] {
+  const starts=schedules.flatMap(x=>x.teachingWeeks.map(r=>r.start));
+  const ends=schedules.flatMap(x=>x.teachingWeeks.map(r=>r.end));
+  if (!starts.length || !ends.length) return [];
+  const min=Math.min(...starts), max=Math.max(...ends);
+  return Array.from({length:max-min+1},(_,i)=>min+i);
+}
+
+export type WeekProjection = Record<number, Array<{ schedule:ScheduleRow; meeting:Meeting }>>;
+export function projectScheduleWeek(schedules: ScheduleRow[], week: number): WeekProjection {
+  const result: WeekProjection = {2:[],3:[],4:[],5:[],6:[],7:[],8:[]};
+  for (const schedule of schedules) {
+    if (!isWeekActive(schedule.teachingWeeks,week)) continue;
+    for (const meeting of schedule.meetings) result[meeting.weekday].push({schedule,meeting});
+  }
+  for (const day of Object.keys(result).map(Number)) result[day].sort((a,b)=>a.meeting.startPeriod-b.meeting.startPeriod || a.schedule.sequence-b.schedule.sequence);
+  return result;
+}
+
+export function groupScheduledExamsByDate(exams: ExamRow[]) {
+  const map=new Map<string,ExamRow[]>();
+  for (const exam of exams.filter(x=>x.examDate)) {
+    const list=map.get(exam.examDate!) ?? []; list.push(exam); map.set(exam.examDate!,list);
+  }
+  return [...map.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([date,items])=>({date,exams:items.sort((a,b)=>(a.examTime??"99:99").localeCompare(b.examTime??"99:99"))}));
+}
+
+export function parseScheduleExamTable(raw: string, programmeContext: ProgrammeContext): ScheduleExamParseResult {
+  const warnings:string[]=[], errors:string[]=[];
+  if (!raw.trim()) errors.push("EMPTY_INPUT");
+  const {schedule: scheduleTokens, exams: examTokens}=splitSections(raw);
+  if (!scheduleTokens.length) errors.push("SCHEDULE_SECTION_NOT_FOUND");
+  if (!examTokens.length) errors.push("EXAM_SECTION_NOT_FOUND");
+  const allPortalOptions=parseAllTermOptions(raw);
+  const classCodes=rowChunks(scheduleTokens).map(x=>x[1]).filter(Boolean);
+  const inferred=inferTermFromClassCodes(classCodes);
+  if (!inferred) errors.push("TERM_NOT_INFERRED_FROM_ROWS");
+  else if (!allPortalOptions.some(x=>x.id===inferred.id)) warnings.push(`INFERRED_TERM_NOT_IN_PORTAL_OPTIONS:${inferred.id}`);
+  const termId=inferred?.id ?? "UNKNOWN_TERM";
+  const schedules=parseScheduleRows(scheduleTokens,termId,warnings);
+  const scheduleByCode=new Map(schedules.map(x=>[x.classSectionCode,x]));
+  const exams=parseExamRows(examTokens,termId,scheduleByCode,warnings);
+  const weekOptions=buildTeachingWeekOptions(schedules);
+  const totalCredits=schedules.reduce((sum,x)=>sum+x.credits,0);
+  return {
+    programmeContext, allPortalOptions, term:inferred,
+    eligibleDropdownOptions: inferred && schedules.length ? [inferred] : [],
+    schedules, exams,
+    summary:{totalCredits,scheduleCount:schedules.length,examCount:exams.length,scheduledExamCount:exams.filter(x=>x.published).length,unscheduledExamCount:exams.filter(x=>!x.published).length,minTeachingWeek:weekOptions[0]??null,maxTeachingWeek:weekOptions.at(-1)??null},
+    warnings, errors,
+  };
+}
