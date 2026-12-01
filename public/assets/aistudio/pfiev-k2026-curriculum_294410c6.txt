@@ -1,0 +1,211 @@
+Chương trình đào tạo:
+
+Mã chương trìnhTên chương trình đào tạoSố học kỳTổng số tín chỉ yêu cầuSố tín chỉ bắt buộcSố tín chỉ tự chọnMã ngànhTên ngành
+
+1233021
+
+PFIEV_K2026
+
+10
+
+155
+
+155
+
+0
+
+PFIEV
+
+Chi tiết Khung chương trình & Tiến độ, kết quả học tậpTTHọc kỳKý hiệuMã HPTên học phầnSố tín chỉTự chọnHT ĐATQ ĐAĐiểm họcĐiểm chuyểnĐăng ký được?Quan hệ về trình tự học với các học phần khác:Ghi chúHọc phần cần học trước:Học song hành với học phần:Cần học phần tiên quyết:
+
+1
+
+1
+
+1222250
+
+Giải tích 1
+
+5
+
+Được
+
+2
+
+1
+
+1222280
+
+Tiếng Pháp 1
+
+3
+
+Được
+
+3
+
+1
+
+1223640
+
+Nhập môn ngành (PBL1)
+
+2
+
+Được
+
+4
+
+1
+
+2090150
+
+Triết học Mác - Lênin
+
+3
+
+Được
+
+5
+
+1
+
+1223590
+
+Hóa đại cương
+
+2
+
+Được
+
+6
+
+1
+
+1223600
+
+TN Hóa đại cương
+
+1
+
+Được
+
+7
+
+1
+
+1223630
+
+Nhập môn công nghệ số và ứng dụng trí tuệ nhân tạo
+
+2
+
+Được
+
+8
+
+1
+
+1223610
+
+Kỹ thuật lập trình
+
+2
+
+Được
+
+9
+
+1
+
+1223620
+
+TH kỹ thuật lập trình
+
+1
+
+Được
+
+10
+
+2
+
+2090170
+
+Lịch sử Đảng Cộng sản Việt Nam
+
+2
+
+Được
+
+11
+
+2
+
+1222260
+
+Giải tích 2
+
+4
+
+1222250- Giải tích 1
+
+12
+
+2
+
+1222270
+
+Đại số tuyến tính
+
+3
+
+Được
+
+13
+
+2
+
+4130311
+
+Anh văn A2.2
+
+4
+
+4130501- Anh văn A2.1
+
+14
+
+2
+
+1222290
+
+Tiếng Pháp 2
+
+3
+
+1222280- Tiếng Pháp 1
+
+15
+
+2
+
+1222320
+
+Vật lý 1
+
+4
+
+1222250- Giải tích 1
+
+16
+
+2
+
+1223650
+
+Vẽ kỹ thuật
+
+2
+
+Được

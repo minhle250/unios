@@ -1,0 +1,6 @@
+{
+  "name": "UniOS - Academic Desktop Shell",
+  "description": "An academic desktop shell and local-first PWA for university students inspired by macOS and Liquid Glass.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
